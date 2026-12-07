@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>アシ AR 検証</title>
+<style>
+/* VOICE: 静かな検証ページ / IDEA: 本の付録カード / PICTURE: アシのプレビュー / COLOUR: 白地+紺+水色 / LAYOUT: 1列 */
+:root{color-scheme:light dark;--bg:light-dark(#f4f8f8,#0f1726);--ink:light-dark(#1a2540,#e8eef8);--navy:#29406b;--cyan:#8cd9e0}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:520px;margin:0 auto;padding:28px 20px 48px}
+h1{font-size:28px;line-height:1.2;margin:0 0 6px}
+.note{font-size:13px;opacity:.75;margin:0 0 20px}
+.card{display:block;background:light-dark(#fff,#18233a);border-radius:20px;padding:16px;text-align:center;text-decoration:none;color:inherit;box-shadow:0 6px 24px rgba(20,40,80,.12)}
+.card img{width:100%;max-width:300px;height:auto}
+.btn{display:block;margin-top:14px;padding:14px;border-radius:14px;background:var(--navy);color:#fff;font-weight:700;font-size:18px}
+ol{padding-left:1.3em}li{margin:4px 0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>アシ、飛び出して！</h1>
+<p class="note">AR技術検証用の仮モデル（社内用）</p>
+
+<a class="card" rel="ar" href="ashi_AR_anim.usdz"><img src="ashi_preview.png" alt="アシの3Dモデル"><span class="btn">ARで呼び出す</span></a>
+
+<ol>
+<li>上の「ARで呼び出す」をタップ</li>
+<li>カメラを机や床に向ける</li>
+<li>アシが浮かんで、耳を揺らし手を振ります</li>
+</ol>
+<p class="note">反応しないときは <a href="ashi_AR_anim.usdz">モデルを直接開く</a> を試してください（iPhone / iPad の Safari 向け）。</p>
+</main>
+</body>
+</html>
