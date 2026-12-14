@@ -45,6 +45,7 @@ tbody tr.hl td{background:#dff4f6}
 <div id="fallback"></div>
 <canvas id="gl"></canvas>
 <div class="tag" id="mode">試作・社内用</div>
+<div class="tag" id="diag" style="top:calc(env(safe-area-inset-top) + 40px);font-size:11px;opacity:.85"></div>
 
 <section id="table" aria-live="polite">
   <h2>この章のポイント <span>サンプル（ダミー）</span></h2>
@@ -66,7 +67,7 @@ tbody tr.hl td{background:#dff4f6}
 <div id="start">
   <h1>話すキャラと表が出る<br>AR 試作</h1>
   <p>カメラを使います。音が出るので、消音モードを解除してください（iPhone は本体左側のスイッチ）。</p>
-  <button id="go">はじめる</button>
+  <button id="go">カメラをオンにする</button>
   <p style="font-size:12px">キャラは仮の図形、表の中身はダミーです。<br>画面をタップすると、キャラがその場所へ移動します。</p>
 </div>
 
@@ -178,25 +179,32 @@ const target = new THREE.Vector3(-0.6, 0, 0.3);
 let muted = false, speaking = false, speakStart = 0, boundaryKick = 0, waveUntil = 0, appear = 0;
 let jaVoice = null;
 function pickVoice() {
+
   const vs = speechSynthesis.getVoices();
   jaVoice = vs.find(v => v.lang === 'ja-JP' && /Kyoko|O-ren|Google/.test(v.name)) || vs.find(v => v.lang && v.lang.startsWith('ja')) || null;
 }
-if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = () => { pickVoice(); if (typeof diag === 'function') diag(voiceInfo()); }; }
 
 let fallbackTimer = 0;
+// 発話でカメラ映像が止まる iOS の不具合への備え
+function resumeCam() { const v = $('cam'); if (v.srcObject && v.paused) v.play().catch(() => {}); }
 function say(text, onEnd) {
   $('say').textContent = text; $('bubble').classList.add('on');
   speaking = true; speakStart = performance.now();
   const done = () => { if (!speaking) return; speaking = false; clearTimeout(fallbackTimer); onEnd && onEnd(); };
   // 音声が出ない環境でも字幕の長さで終える
   fallbackTimer = setTimeout(done, 900 + text.length * 160);
-  if (muted || !('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
+  if (muted || !('speechSynthesis' in window)) { diag(voiceInfo() + (muted ? '／音声オフ' : '')); return; }
+  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+  if (speechSynthesis.paused) speechSynthesis.resume();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'ja-JP'; if (jaVoice) u.voice = jaVoice; u.rate = 1.05; u.pitch = 1.25;
   u.onboundary = () => { boundaryKick = 1; };
-  u.onend = done; u.onerror = done;
+  u.onstart = () => diag(voiceInfo() + '／再生中');
+  u.onend = () => { diag(voiceInfo() + '／再生おわり'); resumeCam(); done(); };
+  u.onerror = e => { diag(voiceInfo() + '／エラー: ' + (e.error || '不明')); resumeCam(); done(); };
   speechSynthesis.speak(u);
+  setTimeout(() => { if (speaking && !speechSynthesis.speaking) diag(voiceInfo() + '／発話が始まらない'); }, 1500);
 }
 
 // ---------- 進行 ----------
@@ -222,14 +230,31 @@ $('mute').onclick = () => {
   muted = !muted; $('mute').textContent = muted ? '音声：オフ' : '音声：オン';
   if (muted && 'speechSynthesis' in window) speechSynthesis.cancel();
 };
+// iPhone の Safari は「タップの処理の中」で始めた発話しか鳴らさない。
+// カメラ許可のダイアログはタップ扱いにならないので、カメラと発話の開始を別のタップに分ける。
+let camReady = false;
 $('go').onclick = async () => {
-  // iPhone では最初の発話をボタン操作の中で始める必要がある
-  if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(''); speechSynthesis.speak(u); }
+  if (!camReady) {
+    $('go').disabled = true; $('go').textContent = 'カメラを準備中…';
+    await startCamera();
+    camReady = true; $('go').disabled = false;
+    $('go').textContent = 'キャラを呼ぶ（音が出ます）';
+    return;
+  }
   $('start').style.display = 'none';
-  await startCamera();
   appear = performance.now();
-  setTimeout(() => play(0), 600);
+  play(0); // タップの処理の中で直接話し始める
 };
+
+// ---------- 音声の診断表示（試作用） ----------
+function diag(msg) { $('diag').textContent = msg; }
+function voiceInfo() {
+  if (!('speechSynthesis' in window)) return '読み上げ非対応のブラウザ';
+  const vs = speechSynthesis.getVoices();
+  const ja = vs.filter(v => v.lang && v.lang.startsWith('ja')).length;
+  return `声 ${vs.length}件（日本語 ${ja}）${jaVoice ? '／' + jaVoice.name : ''}`;
+}
+diag(voiceInfo());
 
 // ---------- 描画ループ ----------
 let blinkAt = 2000;
