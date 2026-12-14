@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>話すキャラ＋表 AR 試作</title>
+<style>
+/* VOICE: 本の付録の案内役 / IDEA: カメラ越しにキャラが現れ、話して表を差し出す / COLOUR: 紺+水色+白パネル / LAYOUT: 全画面カメラ+下部字幕+浮かぶ表 */
+:root{--navy:#22365c;--cyan:#7fd3dc;--ink:#14213a;--panel:rgba(255,255,255,.94)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#0d1626;color:#fff;font:16px/1.6 "Hiragino Sans","Noto Sans JP",system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+#cam,#gl,#fallback{position:fixed;inset:0;width:100%;height:100%}
+#cam{object-fit:cover;background:#000}
+#fallback{background:radial-gradient(120% 80% at 50% 100%,#3a5b86 0%,#18283f 55%,#0d1626 100%);display:none}
+#fallback::after{content:"";position:absolute;left:0;right:0;bottom:0;height:38%;background:repeating-linear-gradient(90deg,rgba(255,255,255,.05) 0 1px,transparent 1px 48px),linear-gradient(transparent,rgba(127,211,220,.12));transform:perspective(400px) rotateX(55deg);transform-origin:bottom}
+#gl{touch-action:none}
+.tag{position:fixed;top:calc(env(safe-area-inset-top) + 10px);left:12px;font-size:12px;background:rgba(0,0,0,.45);padding:3px 10px;border-radius:99px;letter-spacing:.04em}
+#bubble{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 76px);background:var(--panel);color:var(--ink);border-radius:18px;padding:12px 16px;font-size:17px;font-weight:600;box-shadow:0 8px 30px rgba(0,0,0,.35);opacity:0;transform:translateY(8px);transition:.25s;max-width:560px;margin:0 auto}
+#bubble.on{opacity:1;transform:none}
+#bubble small{display:block;font-size:11px;font-weight:700;color:#3a7d86;letter-spacing:.06em}
+#table{position:fixed;top:calc(env(safe-area-inset-top) + 44px);right:12px;width:min(78vw,380px);background:var(--panel);color:var(--ink);border-radius:16px;padding:12px 12px 10px;box-shadow:0 18px 50px rgba(0,0,0,.45);transform-origin:20% 100%;transform:perspective(700px) rotateY(-16deg) rotateX(6deg) scale(.6) translateY(30px);opacity:0;pointer-events:none;transition:transform .5s cubic-bezier(.2,1.4,.4,1),opacity .3s}
+#table.on{opacity:1;pointer-events:auto;transform:perspective(700px) rotateY(-10deg) rotateX(4deg)}
+#table h2{margin:0 0 6px;font-size:15px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#table h2 span{font-size:10px;font-weight:700;color:#b0412e;background:#fde9e4;border-radius:6px;padding:1px 6px;white-space:nowrap}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{background:var(--navy);color:#fff;font-weight:700;text-align:left;padding:5px 8px}
+th:first-child{border-radius:8px 0 0 0}th:last-child{border-radius:0 8px 0 0}
+td{padding:7px 8px;border-bottom:1px solid #dde6ee;vertical-align:top}
+tbody tr{cursor:pointer}
+tbody tr.hl td{background:#dff4f6}
+#table p{margin:6px 0 0;font-size:11px;color:#55657d}
+#bar{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(env(safe-area-inset-bottom) + 12px);display:flex;gap:8px;justify-content:center}
+#bar button{flex:1;max-width:180px;padding:12px 8px;border-radius:14px;border:0;font:inherit;font-weight:700;background:rgba(255,255,255,.92);color:var(--ink)}
+#bar button.main{background:var(--navy);color:#fff}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:rgba(13,22,38,.92);z-index:9}
+#start h1{margin:0;font-size:26px;line-height:1.3}
+#start p{margin:0;font-size:14px;opacity:.8;max-width:340px}
+#start button{padding:16px 40px;border-radius:16px;border:0;background:var(--cyan);color:var(--ink);font:inherit;font-size:19px;font-weight:800}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<div id="fallback"></div>
+<canvas id="gl"></canvas>
+<div class="tag" id="mode">試作・社内用</div>
+
+<section id="table" aria-live="polite">
+  <h2>この章のポイント <span>サンプル（ダミー）</span></h2>
+  <table>
+    <thead><tr><th>見るところ</th><th>ひとこと</th><th>頁</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p>行をタップすると、キャラがその行を読み上げます。</p>
+</section>
+
+<div id="bubble"><small>案内役（仮キャラ）</small><span id="say"></span></div>
+
+<div id="bar">
+  <button id="replay">もう一度</button>
+  <button id="next" class="main">次へ</button>
+  <button id="mute">音声：オン</button>
+</div>
+
+<div id="start">
+  <h1>話すキャラと表が出る<br>AR 試作</h1>
+  <p>カメラを使います。音が出るので、消音モードを解除してください（iPhone は本体左側のスイッチ）。</p>
+  <button id="go">はじめる</button>
+  <p style="font-size:12px">キャラは仮の図形、表の中身はダミーです。<br>画面をタップすると、キャラがその場所へ移動します。</p>
+</div>
+
+<script type="module">
+import * as THREE from './vendor/three.module.min.js';
+
+// ---------- 台本（ここを差し替えればセリフと表が変わる） ----------
+const ROWS = [
+  ['はじめに', 'まず全体像をつかむ', '12'],
+  ['手順', '順番どおりに進める', '18'],
+  ['注意点', 'よくあるつまずき', '24'],
+  ['まとめ', '1分でふり返る', '30'],
+];
+const SCRIPT = [
+  { text: 'こんにちは。この本の案内役です。カメラの中に出てきました。' },
+  { text: 'この章のポイントを、表にして出しますね。', act: 'table' },
+  { text: '表の行をタップすると、その行を読み上げます。試しにどうぞ。' },
+  { text: '今日は試作なので、私は仮の姿、表の中身はダミーです。', act: 'wave' },
+];
+
+// ---------- 画面部品 ----------
+const $ = id => document.getElementById(id);
+const rowsEl = $('rows');
+ROWS.forEach((r, i) => {
+  const tr = document.createElement('tr');
+  tr.innerHTML = r.map(c => `<td>${c}</td>`).join('');
+  tr.addEventListener('click', e => { e.stopPropagation(); readRow(i); });
+  rowsEl.appendChild(tr);
+});
+
+// ---------- カメラ ----------
+async function startCamera() {
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    $('cam').srcObject = s; await $('cam').play();
+    $('mode').textContent = '試作・社内用｜カメラ';
+  } catch (e) {
+    $('cam').style.display = 'none'; $('fallback').style.display = 'block';
+    $('mode').textContent = '試作・社内用｜カメラなし表示';
+  }
+}
+
+// ---------- 3D の仮キャラ（独自の図形） ----------
+const canvas = $('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 50);
+camera.position.set(0, 1.2, 5);
+camera.lookAt(0, 0.6, 0);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334466, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(2, 4, 3); scene.add(sun);
+
+const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: .55 });
+const rig = new THREE.Group(); scene.add(rig);
+const bob = new THREE.Group(); rig.add(bob);
+// 影
+const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 32), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .28 }));
+shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.01; rig.add(shadow);
+// 胴体（しずく型）
+const body = new THREE.Mesh(new THREE.SphereGeometry(0.6, 48, 32), mat(0x58b7c2));
+body.scale.set(1, 1.12, .92); body.position.y = 0.75; bob.add(body);
+const belly = new THREE.Mesh(new THREE.SphereGeometry(0.42, 32, 24), mat(0xe9f7f8));
+belly.scale.set(.9, .8, .5); belly.position.set(0, 0.5, 0.36); bob.add(belly);
+// 目
+const eyes = [];
+for (const x of [-0.2, 0.2]) {
+  const w = new THREE.Mesh(new THREE.SphereGeometry(0.11, 24, 16), mat(0xffffff));
+  w.position.set(x, 0.98, 0.47); w.scale.z = .6; bob.add(w);
+  const p = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 12), mat(0x14213a));
+  p.position.set(x, 0.98, 0.54); bob.add(p);
+  eyes.push(w, p);
+}
+// 口（縦に開閉）
+const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.09, 24, 16), mat(0x7a2633));
+mouth.position.set(0, 0.82, 0.54); mouth.scale.set(1.3, 0.15, .5); bob.add(mouth);
+// アンテナ
+const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.28), mat(0x22365c));
+stem.position.set(0, 1.5, 0); bob.add(stem);
+const tip = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 12), new THREE.MeshStandardMaterial({ color: 0xffd36b, emissive: 0xffb300, emissiveIntensity: .4 }));
+tip.position.set(0, 1.66, 0); bob.add(tip);
+// 腕
+const arms = [];
+for (const s of [-1, 1]) {
+  const pivot = new THREE.Group(); pivot.position.set(0.55 * s, 0.75, 0.05); bob.add(pivot);
+  const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.28, 6, 12), mat(0x58b7c2));
+  arm.position.set(0.12 * s, -0.12, 0); arm.rotation.z = 0.5 * s; pivot.add(arm);
+  arms.push(pivot);
+}
+rig.position.set(-0.7, 0, 0);
+rig.rotation.y = 0.25;
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  camera.fov = 40; camera.position.z = w < h ? 7.5 : 5.5; camera.lookAt(0, w < h ? 1.45 : 0.8, 0); camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+// タップした地点の床へキャラを移動（簡易的な「置く」操作）
+const ray = new THREE.Raycaster(), floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
+canvas.addEventListener('pointerdown', e => {
+  ray.setFromCamera({ x: e.clientX / innerWidth * 2 - 1, y: -(e.clientY / innerHeight) * 2 + 1 }, camera);
+  if (ray.ray.intersectPlane(floor, hit)) { target.x = THREE.MathUtils.clamp(hit.x, -1.6, 1.6); target.z = THREE.MathUtils.clamp(hit.z, -2, 1.2); }
+});
+const target = new THREE.Vector3(-0.6, 0, 0.3);
+
+// ---------- 発話と口の動き ----------
+let muted = false, speaking = false, speakStart = 0, boundaryKick = 0, waveUntil = 0, appear = 0;
+let jaVoice = null;
+function pickVoice() {
+  const vs = speechSynthesis.getVoices();
+  jaVoice = vs.find(v => v.lang === 'ja-JP' && /Kyoko|O-ren|Google/.test(v.name)) || vs.find(v => v.lang && v.lang.startsWith('ja')) || null;
+}
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+
+let fallbackTimer = 0;
+function say(text, onEnd) {
+  $('say').textContent = text; $('bubble').classList.add('on');
+  speaking = true; speakStart = performance.now();
+  const done = () => { if (!speaking) return; speaking = false; clearTimeout(fallbackTimer); onEnd && onEnd(); };
+  // 音声が出ない環境でも字幕の長さで終える
+  fallbackTimer = setTimeout(done, 900 + text.length * 160);
+  if (muted || !('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ja-JP'; if (jaVoice) u.voice = jaVoice; u.rate = 1.05; u.pitch = 1.25;
+  u.onboundary = () => { boundaryKick = 1; };
+  u.onend = done; u.onerror = done;
+  speechSynthesis.speak(u);
+}
+
+// ---------- 進行 ----------
+let step = -1;
+function play(i) {
+  step = Math.max(0, Math.min(i, SCRIPT.length - 1));
+  const s = SCRIPT[step];
+  if (s.act === 'table') setTimeout(() => $('table').classList.add('on'), 700);
+  if (s.act === 'wave' || step === 0) waveUntil = performance.now() + 2200;
+  say(s.text);
+  $('next').textContent = step < SCRIPT.length - 1 ? '次へ' : 'はじめから';
+}
+function readRow(i) {
+  [...rowsEl.children].forEach((tr, j) => tr.classList.toggle('hl', j === i));
+  const [a, b, p] = ROWS[i];
+  say(`${a}。${b}。${p}ページです。`);
+}
+$('next').onclick = () => {
+  if (step >= SCRIPT.length - 1) { $('table').classList.remove('on'); play(0); } else play(step + 1);
+};
+$('replay').onclick = () => play(Math.max(step, 0));
+$('mute').onclick = () => {
+  muted = !muted; $('mute').textContent = muted ? '音声：オフ' : '音声：オン';
+  if (muted && 'speechSynthesis' in window) speechSynthesis.cancel();
+};
+$('go').onclick = async () => {
+  // iPhone では最初の発話をボタン操作の中で始める必要がある
+  if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(''); speechSynthesis.speak(u); }
+  $('start').style.display = 'none';
+  await startCamera();
+  appear = performance.now();
+  setTimeout(() => play(0), 600);
+};
+
+// ---------- 描画ループ ----------
+let blinkAt = 2000;
+const clock = new THREE.Clock();
+function frame(now) {
+  const t = clock.getElapsedTime();
+  // 登場（下から弾んで出る）
+  const a = appear ? Math.min((now - appear) / 700, 1) : 0;
+  const pop = a < 1 ? 1 - Math.pow(1 - a, 3) * Math.cos(a * 9) : 1;
+  rig.scale.setScalar(Math.max(pop, 0.001));
+  rig.position.lerp(target, 0.08);
+  bob.position.y = Math.sin(t * 2.2) * 0.04;
+  tip.position.x = Math.sin(t * 3) * 0.03;
+  // 口：話している間は開閉、区切りで強めに開く
+  let open = 0.15;
+  if (speaking) {
+    boundaryKick *= 0.9;
+    const e = (now - speakStart) / 1000;
+    open = 0.35 + 0.65 * Math.abs(Math.sin(e * 13)) * (0.6 + 0.4 * Math.sin(e * 3.1)) + boundaryKick * 0.4;
+  }
+  mouth.scale.y += (Math.min(open, 1.1) - mouth.scale.y) * 0.4;
+  // まばたき
+  if (now > blinkAt) { eyes.forEach(m => m.scale.y = 0.1); if (now > blinkAt + 120) { eyes.forEach(m => m.scale.y = 1); blinkAt = now + 2200 + Math.random() * 2500; } }
+  // 手を振る／話すときの身ぶり
+  const waving = now < waveUntil;
+  arms[1].rotation.z = waving ? 2.2 + Math.sin(t * 12) * 0.45 : (speaking ? 0.25 + Math.sin(t * 4) * 0.15 : 0);
+  arms[0].rotation.z = speaking ? -0.15 - Math.sin(t * 4 + 1) * 0.1 : 0;
+  // 表が出ているときは表の方を向く
+  const look = $('table').classList.contains('on') ? -0.35 : 0.25;
+  rig.rotation.y += (-look - rig.rotation.y) * 0.05;
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.__debug = { play, readRow, say, get step() { return step; } };
+</script>
+</body>
+</html>
