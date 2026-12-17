@@ -48,7 +48,7 @@ body{background:transparent}
   <button id="bNext" aria-label="次へ">次 ▶</button>
 </div>
 
-<a-scene id="scene" mindar-image="imageTargetSrc: assets/targets.mind; maxTrack: 1; uiScanning: no; uiLoading: no; autoStart: false"
+<a-scene id="scene" mindar-image="imageTargetSrc: assets/targets.mind; maxTrack: 1; filterMinCF: 0.0001; filterBeta: 0.001; missTolerance: 10; warmupTolerance: 3; uiScanning: no; uiLoading: no; autoStart: false"
   color-space="sRGB" renderer="colorManagement: true; physicallyCorrectLights: true" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
   <a-assets>
     <a-asset-item id="mBody" src="assets/ashi_body.glb"></a-asset-item>
@@ -62,6 +62,7 @@ body{background:transparent}
   <a-light type="ambient" intensity="1.2"></a-light>
   <a-light type="directional" position="0 1 1" intensity="1.4"></a-light>
   <!-- 0 = 本文Q1ページ、1 = 付録ページ。アシは1体を使い回し、見えたページに付け替える -->
+  <a-entity id="hold"></a-entity>
   <a-entity id="t0" mindar-image-target="targetIndex: 0"></a-entity>
   <a-entity id="t1" mindar-image-target="targetIndex: 1"></a-entity>
   <a-entity id="ashi" rotation="90 0 0" scale="0.001 0.001 0.001" position="0.18 -0.05 0" visible="false">
@@ -165,23 +166,42 @@ let last = performance.now();
   requestAnimationFrame(loop);
 })(performance.now());
 
+// アシは目印(ページ)に直接くっつけず、「hold」に乗せて、目印の位置へなめらかに追いかけさせる。
+// こうすると手ブレの揺れがならされ、ページを見失っても最後の場所に残って説明を続けられる。
+let trk = -1, snapNext = true;
+const _p = new AFRAME.THREE.Vector3(), _q = new AFRAME.THREE.Quaternion(), _s = new AFRAME.THREE.Vector3();
+(function follow() {
+  if (trk >= 0) {
+    const t = $("t" + trk).object3D;
+    if (t.visible) {
+      t.matrix.decompose(_p, _q, _s);
+      const h = $o("hold");
+      if (snapNext) { h.position.copy(_p); h.quaternion.copy(_q); h.scale.copy(_s); snapNext = false; }
+      else { const a = 0.18; h.position.lerp(_p, a); h.quaternion.slerp(_q, a); h.scale.lerp(_s, a); }
+    }
+  }
+  requestAnimationFrame(follow);
+})();
+let tipT = 0;
+function tip(msg, ms) { $("hint").textContent = msg; $("hint").style.display = "block"; clearTimeout(tipT); tipT = setTimeout(() => { if (trk >= 0 || ashi.getAttribute("visible")) $("hint").style.display = "none"; }, ms); }
 function attach(ti) {
-  const tgt = $("t" + ti);
-  tgt.object3D.add(ashi.object3D); ashi.setAttribute("visible", true); popT = performance.now() / 1000;
+  if (ashi.object3D.parent !== $o("hold")) $o("hold").add(ashi.object3D);
   const m = ti === 0 ? "q1" : "app";
+  if (mode !== m || !ashi.object3D.visible) { snapNext = true; }
+  trk = ti;
+  if (!ashi.object3D.visible || mode !== m) { ashi.setAttribute("visible", true); ashi.object3D.visible = true; popT = performance.now() / 1000; }
   $("hint").style.display = "none"; $("bar").style.display = "flex"; $("sub").style.display = "block";
   $("picks").style.display = m === "app" ? "flex" : "none"; document.body.classList.toggle("app", m === "app");
   if (mode !== m) { mode = m; list = S[m].slice(); load(0, true); }
-  else if (wantPlay) play();          // 見失って戻ってきたら続きから
 }
-function lost() {
-  wantPlay = playing; pause();        // ページを外したら自動で一時停止
-  ashi.setAttribute("visible", false);
-  $("hint").style.display = "block"; $("picks").style.display = "none";
+function lost(ti) {
+  if (trk !== ti) return;
+  trk = -1;                           // 見失っても止めない。アシは最後の場所に残って説明を続ける
+  tip("ページから外れても説明は続きます。もう一度向けると、アシがページに戻ります", 3500);
 }
 ["t0", "t1"].forEach((id, i) => {
   $(id).addEventListener("targetFound", () => attach(i));
-  $(id).addEventListener("targetLost", lost);
+  $(id).addEventListener("targetLost", () => lost(i));
 });
 
 // 付録:図表を選ぶと、アシがその図表を説明する
