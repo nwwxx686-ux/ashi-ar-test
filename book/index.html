@@ -33,7 +33,7 @@ body.app #sub{bottom:236px}
   <h1>アシ 拡張モード</h1>
   <p>本のページにカメラを向けると、<br>アシが飛び出して図表を説明します。<br>音が出ます。</p>
   <button class="big" id="go">カメラをはじめる</button>
-  <p style="font-size:13px">カメラが使えないときは <a href="list.html">図表の一覧ページ</a> へ<br>検証用の試作です(図表・声はダミー)</p>
+  <p style="font-size:13px">カメラが使えないときは <a href="preview.html">3Dで見る</a> か <a href="list.html">図表の一覧</a> へ<br>検証用の試作です(図表・声はダミー)</p>
 </div>
 <div id="hint">本文のページ(Q1)か、巻末の付録ページにカメラを向けてください</div>
 <div id="sub"><span id="subt"></span></div>
@@ -50,6 +50,9 @@ body.app #sub{bottom:236px}
   <a-assets>
     <a-asset-item id="mBody" src="assets/ashi_body.glb"></a-asset-item>
     <a-asset-item id="mHead" src="assets/ashi_head.glb"></a-asset-item>
+    <a-asset-item id="mEyes" src="assets/ashi_eyes.glb"></a-asset-item>
+    <a-asset-item id="mEarL" src="assets/ashi_ear_l.glb"></a-asset-item>
+    <a-asset-item id="mEarR" src="assets/ashi_ear_r.glb"></a-asset-item>
     <img id="f0" src="assets/fig0.png"><img id="f1" src="assets/fig1.png"><img id="f2" src="assets/fig2.png"><img id="f3" src="assets/fig3.png">
   </a-assets>
   <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
@@ -58,10 +61,17 @@ body.app #sub{bottom:236px}
   <!-- 0 = 本文Q1ページ、1 = 付録ページ。アシは1体を使い回し、見えたページに付け替える -->
   <a-entity id="t0" mindar-image-target="targetIndex: 0"></a-entity>
   <a-entity id="t1" mindar-image-target="targetIndex: 1"></a-entity>
-  <a-entity id="ashi" rotation="90 0 0" scale="1.6 1.6 1.6" position="0.18 -0.05 0" visible="false">
-    <a-entity id="bob" animation="property: position; from: 0 0 0; to: 0 0.025 0; dir: alternate; loop: true; dur: 1400; easing: easeInOutSine">
+  <a-entity id="ashi" rotation="90 0 0" scale="0.001 0.001 0.001" position="0.18 -0.05 0" visible="false">
+    <!-- 足元の影(ページの上に立っているように見せる) -->
+    <a-circle radius="0.07" rotation="-90 0 0" position="0 0.002 0" material="color: #000; opacity: 0.22; transparent: true; shader: flat"></a-circle>
+    <a-entity id="bob">
       <a-entity gltf-model="#mBody"></a-entity>
-      <a-entity id="head" position="0 0.21 0"><a-entity gltf-model="#mHead"></a-entity></a-entity>
+      <a-entity id="head" position="0 0.21 0">
+        <a-entity gltf-model="#mHead"></a-entity>
+        <a-entity id="eyes" position="-0.02 0.07 0.105"><a-entity gltf-model="#mEyes"></a-entity></a-entity>
+        <a-entity id="earL" position="-0.03 0.125 -0.01"><a-entity gltf-model="#mEarL"></a-entity></a-entity>
+        <a-entity id="earR" position="0.034 0.125 -0.01"><a-entity gltf-model="#mEarR"></a-entity></a-entity>
+      </a-entity>
       <a-entity id="board" position="0 0.15 0.09" rotation="-12 0 0">
         <a-plane width="0.182" height="0.1395" color="#f5f5f7" position="0 0 -0.002"></a-plane>
         <a-plane id="fig" width="0.17" height="0.1275" src="#f0" material="shader: flat"></a-plane>
@@ -80,11 +90,15 @@ const FIG = { q1_intro: 0, app_intro: 0, fig1: 1, fig2: 2, fig3: 3 };
 let script = {}, mode = null, list = [], idx = 0, playing = false, wantPlay = false;
 const au = new Audio(); au.preload = "auto";
 const $ = id => document.getElementById(id);
-const ashi = $("ashi"), head = $("head"), fig = $("fig");
+const ashi = $("ashi"), fig = $("fig");
 
 fetch("audio/script.json").then(r => r.json()).then(j => { script = j; });
 
-function setFig(key) { fig.setAttribute("src", "#f" + (FIG[key] ?? 0)); }
+function setFig(key) {
+  const to = "#f" + (FIG[key] ?? 0);
+  if (fig.getAttribute("src") === to) return;
+  flipTo = to; flipT = performance.now() / 1000;
+}
 function load(i, autoplay) {
   idx = Math.max(0, Math.min(i, list.length - 1));
   const key = list[idx];
@@ -109,18 +123,48 @@ au.addEventListener("timeupdate", () => {
 // 1つ終わったら次へ自動で進む(本文:あいさつ→図表)
 au.addEventListener("ended", () => { if (idx < list.length - 1) load(idx + 1, true); else { playing = false; ui(); } });
 
-// しゃべっている間は頭を小さく揺らす
-let t0 = performance.now();
-(function loop() {
-  const t = (performance.now() - t0) / 1000;
-  const nod = playing ? 4 * Math.sin(t * 9) : 2 * Math.sin(t * 1.5);
-  head.object3D.rotation.x = nod * Math.PI / 180;
+// ---- 動き:登場・浮遊・うなずき・まばたき・耳・声に合わせて目が光る ----
+const $o = id => $(id).object3D;
+let ctx = null, ana = null, buf = null, level = 0, popT = -1, flipT = -1, flipTo = null, eyeMats = [];
+function initAudioGraph() {            // 声の大きさを測る(iPhoneは操作の直後に作る必要がある)
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = ctx.createMediaElementSource(au); ana = ctx.createAnalyser(); ana.fftSize = 512;
+    src.connect(ana); ana.connect(ctx.destination); buf = new Uint8Array(ana.fftSize);
+  } catch (e) { ana = null; }
+}
+$("eyes").addEventListener("model-loaded", e => {
+  e.target.getObject3D("mesh").traverse(o => { if (o.material) { o.material = o.material.clone(); eyeMats.push(o.material); } });
+});
+const ease = x => 1 - Math.pow(1 - x, 3) * Math.cos(x * Math.PI * 2.2) * (1 - x);  // 少し弾む
+let last = performance.now();
+(function loop(now) {
+  const t = now / 1000, dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (ana && playing) { ana.getByteTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v - 128)); level += ((m / 128) - level) * 0.35; }
+  else level *= 0.9;
+  // 登場:ページを見つけたら小さく出てきて、ぽんと大きくなる
+  const S = 1.6; let sc = S;
+  if (popT >= 0) { const k = Math.min(1, (t - popT) / 0.7); sc = S * Math.max(0.001, ease(k)); if (k >= 1) popT = -1; }
+  $o("ashi").scale.set(sc, sc, sc);
+  $o("bob").position.y = 0.012 * Math.sin(t * 2.2);
+  $o("bob").rotation.y = 0.12 * Math.sin(t * 0.7);
+  $o("head").rotation.x = (playing ? 0.05 * Math.sin(t * 9) + 0.25 * level : 0.03 * Math.sin(t * 1.5));
+  const blink = (t % 3.8) > 3.65 ? 0.15 : 1; $o("eyes").scale.y = blink;
+  $o("earL").rotation.z = 0.2 * Math.sin(t * 3); $o("earR").rotation.z = -0.2 * Math.sin(t * 3 + 1.3);
+  for (const m of eyeMats) { if (m.emissive) { const k = 0.25 + 0.9 * level; m.emissive.setRGB(0.35 * k, 0.75 * k, 0.8 * k); m.emissiveIntensity = 1; } }
+  // 図表のめくり:横に縮めて差し替え、戻す
+  if (flipT >= 0) {
+    const k = (t - flipT) / 0.35;
+    if (k < 0.5) $o("board").scale.x = 1 - 2 * k;
+    else { if (flipTo !== null) { fig.setAttribute("src", flipTo); flipTo = null; } $o("board").scale.x = Math.min(1, 2 * k - 1); }
+    if (k >= 1) { flipT = -1; $o("board").scale.x = 1; }
+  }
   requestAnimationFrame(loop);
-})();
+})(performance.now());
 
 function attach(ti) {
   const tgt = $("t" + ti);
-  tgt.object3D.add(ashi.object3D); ashi.setAttribute("visible", true);
+  tgt.object3D.add(ashi.object3D); ashi.setAttribute("visible", true); popT = performance.now() / 1000;
   const m = ti === 0 ? "q1" : "app";
   $("hint").style.display = "none"; $("bar").style.display = "flex"; $("sub").style.display = "block";
   $("picks").style.display = m === "app" ? "flex" : "none"; document.body.classList.toggle("app", m === "app");
@@ -153,6 +197,7 @@ $("bNext").addEventListener("click", () => load(idx + 1, true));
 
 $("go").addEventListener("click", async () => {
   // iPhoneは操作のきっかけがないと音が鳴らないので、ここで一度音を有効にしておく
+  initAudioGraph(); if (ctx && ctx.resume) ctx.resume();
   try { au.src = "audio/q1_intro.mp3"; au.muted = true; await au.play(); au.pause(); au.muted = false; au.currentTime = 0; } catch (e) {}
   $("start").style.display = "none"; $("hint").style.display = "block";
   try { await document.querySelector("a-scene").systems["mindar-image-system"].start(); }
