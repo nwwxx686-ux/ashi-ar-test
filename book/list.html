@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>拡張モード 図表一覧(試作)</title>
+<style>
+:root{--navy:#29406b;--cyan:#8cd9e0}
+body{margin:0;font:16px/1.7 "Hiragino Sans","Noto Sans JP",sans-serif;color:#1a2540;background:#f4f8f8}
+header{background:var(--navy);color:#fff;padding:20px 16px}header h1{margin:0;font-size:24px}header p{margin:4px 0 0;font-size:13px;opacity:.85}
+main{max-width:640px;margin:0 auto;padding:16px}
+article{background:#fff;border-radius:16px;padding:14px;margin-bottom:16px;box-shadow:0 4px 16px rgba(20,40,80,.08)}
+article h2{margin:0 0 8px;font-size:19px}
+article img{width:100%;border-radius:10px;display:block}
+audio{width:100%;margin-top:10px}
+ol{margin:8px 0 0;padding-left:1.2em;font-size:15px}
+a{color:var(--navy)}
+</style>
+</head>
+<body>
+<header><h1>拡張モード 図表一覧</h1><p>カメラを使わずに見られるページです。検証用の試作(図表・声はダミー)</p></header>
+<main id="m"><p><a href="index.html">← カメラで見る(AR)</a></p></main>
+<script>
+{
+const m = document.getElementById("m");
+fetch("audio/script.json").then(r => r.json()).then(s => {
+  [1, 2, 3].forEach(n => {
+    const k = "fig" + n, a = document.createElement("article");
+    const h = document.createElement("h2"); h.textContent = "図表" + n; a.appendChild(h);
+    const im = document.createElement("img"); im.src = "assets/" + k + ".png"; im.alt = "図表" + n; a.appendChild(im);
+    const au = document.createElement("audio"); au.controls = true; au.preload = "none"; au.src = "audio/" + k + ".mp3"; a.appendChild(au);
+    const ol = document.createElement("ol");
+    (s[k] ? s[k].text : []).forEach(t => { const li = document.createElement("li"); li.textContent = t; ol.appendChild(li); });
+    a.appendChild(ol); m.appendChild(a);
+  });
+});
+}
+</script>
+</body>
+</html>

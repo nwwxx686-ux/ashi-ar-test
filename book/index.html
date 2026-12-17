@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="robots" content="noindex">
+<title>アシ 拡張モード(試作)</title>
+<style>
+/* 外部の読み込みなし。ライブラリは同じサイトに置いたものだけを使う */
+:root{--navy:#29406b;--cyan:#8cd9e0;--red:#e44033}
+html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:"Hiragino Sans","Noto Sans JP",sans-serif}
+#start{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:var(--navy);color:#fff;text-align:center;padding:24px}
+#start h1{margin:0;font-size:28px}#start p{margin:0;font-size:16px;line-height:1.7;opacity:.9}
+.big{font-size:20px;font-weight:700;border:0;border-radius:14px;padding:16px 28px;background:#fff;color:var(--navy)}
+#start a{color:var(--cyan)}
+#hint{position:fixed;top:12px;left:12px;right:12px;z-index:10;background:rgba(41,64,107,.85);color:#fff;border-radius:12px;padding:10px 14px;font-size:15px;display:none}
+#sub{position:fixed;left:12px;right:12px;bottom:104px;transition:bottom .2s;z-index:10;text-align:center;display:none}
+#sub span{display:inline-block;background:rgba(0,0,0,.7);color:#fff;font-size:18px;line-height:1.5;border-radius:10px;padding:6px 12px}
+#bar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:none;gap:8px;justify-content:center;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:rgba(41,64,107,.92)}
+#bar button{min-width:56px;height:56px;border:0;border-radius:14px;background:#fff;color:var(--navy);font-size:15px;font-weight:700}
+#bar button[aria-pressed=true]{background:var(--cyan)}
+#picks{position:fixed;left:12px;right:12px;bottom:96px;z-index:11;display:none;gap:8px;justify-content:center}
+#picks button{flex:1;max-width:110px;border:0;border-radius:12px;background:#fff;padding:6px;font-size:13px;color:var(--navy);font-weight:700}
+body.app #sub{bottom:236px}
+.a-enter-vr,.a-enter-ar,.a-orientation-modal{display:none!important}
+#picks img{width:100%;border-radius:6px;display:block;margin-bottom:4px}
+</style>
+<script src="lib/aframe-v1.5.0.min.js"></script>
+<script src="lib/mindar-image-aframe.prod.js"></script>
+</head>
+<body>
+<div id="start">
+  <h1>アシ 拡張モード</h1>
+  <p>本のページにカメラを向けると、<br>アシが飛び出して図表を説明します。<br>音が出ます。</p>
+  <button class="big" id="go">カメラをはじめる</button>
+  <p style="font-size:13px">カメラが使えないときは <a href="list.html">図表の一覧ページ</a> へ<br>検証用の試作です(図表・声はダミー)</p>
+</div>
+<div id="hint">本文のページ(Q1)か、巻末の付録ページにカメラを向けてください</div>
+<div id="sub"><span id="subt"></span></div>
+<div id="picks"></div>
+<div id="bar">
+  <button id="bBack" aria-label="前へ">◀ 前</button>
+  <button id="bPlay" aria-label="再生・一時停止">再生</button>
+  <button id="bTop" aria-label="最初から">⟲ 最初</button>
+  <button id="bNext" aria-label="次へ">次 ▶</button>
+</div>
+
+<a-scene id="scene" mindar-image="imageTargetSrc: assets/targets.mind; maxTrack: 1; uiScanning: no; uiLoading: no; autoStart: false"
+  color-space="sRGB" renderer="colorManagement: true; physicallyCorrectLights: true" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+  <a-assets>
+    <a-asset-item id="mBody" src="assets/ashi_body.glb"></a-asset-item>
+    <a-asset-item id="mHead" src="assets/ashi_head.glb"></a-asset-item>
+    <img id="f0" src="assets/fig0.png"><img id="f1" src="assets/fig1.png"><img id="f2" src="assets/fig2.png"><img id="f3" src="assets/fig3.png">
+  </a-assets>
+  <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+  <a-light type="ambient" intensity="1.2"></a-light>
+  <a-light type="directional" position="0 1 1" intensity="1.4"></a-light>
+  <!-- 0 = 本文Q1ページ、1 = 付録ページ。アシは1体を使い回し、見えたページに付け替える -->
+  <a-entity id="t0" mindar-image-target="targetIndex: 0"></a-entity>
+  <a-entity id="t1" mindar-image-target="targetIndex: 1"></a-entity>
+  <a-entity id="ashi" rotation="90 0 0" scale="1.6 1.6 1.6" position="0.18 -0.05 0" visible="false">
+    <a-entity id="bob" animation="property: position; from: 0 0 0; to: 0 0.025 0; dir: alternate; loop: true; dur: 1400; easing: easeInOutSine">
+      <a-entity gltf-model="#mBody"></a-entity>
+      <a-entity id="head" position="0 0.21 0"><a-entity gltf-model="#mHead"></a-entity></a-entity>
+      <a-entity id="board" position="0 0.15 0.09" rotation="-12 0 0">
+        <a-plane width="0.182" height="0.1395" color="#f5f5f7" position="0 0 -0.002"></a-plane>
+        <a-plane id="fig" width="0.17" height="0.1275" src="#f0" material="shader: flat"></a-plane>
+      </a-entity>
+    </a-entity>
+  </a-entity>
+</a-scene>
+
+<script>
+{
+const S = {
+  q1:  ["q1_intro", "fig1"],            // 本文Q1:あいさつ → そのページの図表
+  app: ["app_intro"]                    // 付録:あいさつのあと、選んだ図表を説明
+};
+const FIG = { q1_intro: 0, app_intro: 0, fig1: 1, fig2: 2, fig3: 3 };
+let script = {}, mode = null, list = [], idx = 0, playing = false, wantPlay = false;
+const au = new Audio(); au.preload = "auto";
+const $ = id => document.getElementById(id);
+const ashi = $("ashi"), head = $("head"), fig = $("fig");
+
+fetch("audio/script.json").then(r => r.json()).then(j => { script = j; });
+
+function setFig(key) { fig.setAttribute("src", "#f" + (FIG[key] ?? 0)); }
+function load(i, autoplay) {
+  idx = Math.max(0, Math.min(i, list.length - 1));
+  const key = list[idx];
+  setFig(key);
+  au.src = "audio/" + key + ".mp3"; au.currentTime = 0;
+  if (autoplay) play(); else { playing = false; ui(); }
+}
+function play() { au.play().then(() => { playing = true; ui(); }).catch(() => { playing = false; ui(); }); }
+function pause() { au.pause(); playing = false; ui(); }
+function ui() {
+  $("bPlay").textContent = playing ? "一時停止" : "再生";
+  $("bPlay").setAttribute("aria-pressed", playing);
+  $("bBack").disabled = idx <= 0; $("bNext").disabled = idx >= list.length - 1;
+}
+// 字幕:文字数で時間を割り振って、今の文を出す
+au.addEventListener("timeupdate", () => {
+  const s = script[list[idx]]; if (!s) return;
+  const lens = s.text.map(t => t.length), tot = lens.reduce((a, b) => a + b, 0);
+  let acc = 0, at = au.currentTime / (au.duration || s.sec);
+  for (let k = 0; k < lens.length; k++) { acc += lens[k] / tot; if (at <= acc) { $("subt").textContent = s.text[k]; break; } }
+});
+// 1つ終わったら次へ自動で進む(本文:あいさつ→図表)
+au.addEventListener("ended", () => { if (idx < list.length - 1) load(idx + 1, true); else { playing = false; ui(); } });
+
+// しゃべっている間は頭を小さく揺らす
+let t0 = performance.now();
+(function loop() {
+  const t = (performance.now() - t0) / 1000;
+  const nod = playing ? 4 * Math.sin(t * 9) : 2 * Math.sin(t * 1.5);
+  head.object3D.rotation.x = nod * Math.PI / 180;
+  requestAnimationFrame(loop);
+})();
+
+function attach(ti) {
+  const tgt = $("t" + ti);
+  tgt.object3D.add(ashi.object3D); ashi.setAttribute("visible", true);
+  const m = ti === 0 ? "q1" : "app";
+  $("hint").style.display = "none"; $("bar").style.display = "flex"; $("sub").style.display = "block";
+  $("picks").style.display = m === "app" ? "flex" : "none"; document.body.classList.toggle("app", m === "app");
+  if (mode !== m) { mode = m; list = S[m].slice(); load(0, true); }
+  else if (wantPlay) play();          // 見失って戻ってきたら続きから
+}
+function lost() {
+  wantPlay = playing; pause();        // ページを外したら自動で一時停止
+  ashi.setAttribute("visible", false);
+  $("hint").style.display = "block"; $("picks").style.display = "none";
+}
+["t0", "t1"].forEach((id, i) => {
+  $(id).addEventListener("targetFound", () => attach(i));
+  $(id).addEventListener("targetLost", lost);
+});
+
+// 付録:図表を選ぶと、アシがその図表を説明する
+const picks = $("picks");
+[1, 2, 3].forEach(n => {
+  const b = document.createElement("button");
+  b.innerHTML = '<img alt="" src="assets/fig' + n + '.png">図表' + n;
+  b.addEventListener("click", () => { list = ["app_intro", "fig" + n]; load(1, true); });
+  picks.appendChild(b);
+});
+
+$("bPlay").addEventListener("click", () => playing ? pause() : play());
+$("bTop").addEventListener("click", () => load(0, true));
+$("bBack").addEventListener("click", () => load(idx - 1, true));
+$("bNext").addEventListener("click", () => load(idx + 1, true));
+
+$("go").addEventListener("click", async () => {
+  // iPhoneは操作のきっかけがないと音が鳴らないので、ここで一度音を有効にしておく
+  try { au.src = "audio/q1_intro.mp3"; au.muted = true; await au.play(); au.pause(); au.muted = false; au.currentTime = 0; } catch (e) {}
+  $("start").style.display = "none"; $("hint").style.display = "block";
+  try { await document.querySelector("a-scene").systems["mindar-image-system"].start(); }
+  catch (e) { $("hint").textContent = "カメラを開けませんでした。設定でカメラを許可するか、図表の一覧ページをご利用ください。"; }
+});
+}
+</script>
+</body>
+</html>
