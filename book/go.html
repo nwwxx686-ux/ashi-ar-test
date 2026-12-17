@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>アシ 拡張モード(試作)</title>
+<style>
+/* QRを読んだらすぐ始まる版。ページの画像認識は使わない(ブレない・途切れない)。外部の読み込みなし */
+:root{--navy:#29406b;--cyan:#8cd9e0}
+html{background:var(--navy)}
+html,body{margin:0;height:100%;overflow:hidden;font-family:"Hiragino Sans","Noto Sans JP",sans-serif;-webkit-user-select:none;user-select:none;touch-action:none}
+body{background:transparent}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;background:var(--navy)}
+a-scene{position:fixed!important;inset:0;z-index:1}
+#tap{position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:12;background:#fff;color:var(--navy);font-weight:700;font-size:18px;border-radius:999px;padding:12px 22px;box-shadow:0 4px 18px rgba(0,0,0,.25);animation:pulse 1.4s ease-in-out infinite;white-space:nowrap}
+@keyframes pulse{50%{transform:translateX(-50%) scale(1.06)}}
+#sub{position:fixed;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom));z-index:10;text-align:center;display:none}
+#sub span{display:inline-block;background:rgba(0,0,0,.7);color:#fff;font-size:18px;line-height:1.5;border-radius:10px;padding:6px 12px}
+body.app #sub{bottom:calc(200px + env(safe-area-inset-bottom))}
+#bar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;gap:8px;justify-content:center;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:rgba(41,64,107,.92)}
+#bar{gap:6px!important}#bar button{flex:1;max-width:84px;height:52px;border:0;border-radius:14px;background:#fff;color:var(--navy);font-size:14px;font-weight:700;padding:0 4px;white-space:nowrap}
+#bar button[aria-pressed=true]{background:var(--cyan)}
+#bar button:disabled{opacity:.4}
+#picks{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:11;display:none;gap:8px;justify-content:center}
+#picks button{flex:1;max-width:110px;border:0;border-radius:12px;background:#fff;padding:6px;font-size:13px;color:var(--navy);font-weight:700}
+#picks button[aria-pressed=true]{outline:3px solid var(--cyan)}
+#picks img{width:100%;border-radius:6px;display:block;margin-bottom:4px}
+#zoom{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;padding:16px}
+#zoom img{max-width:100%;max-height:80%;border-radius:10px;background:#fff}
+#zoom p{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));color:#fff;margin:0;font-size:15px}
+#note{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;z-index:9;color:#fff;font-size:12px;text-align:center;opacity:.8;text-shadow:0 1px 3px #000}
+.a-enter-vr,.a-enter-ar,.a-orientation-modal,.a-loader-title{display:none!important}
+</style>
+<script src="lib/aframe-v1.5.0.min.js"></script>
+</head>
+<body>
+<video id="cam" autoplay muted playsinline></video>
+<div id="note">検証用の試作です(図表・声はダミー)</div>
+<div id="tap">タップするとアシが話します</div>
+<div id="sub"><span id="subt"></span></div>
+<div id="picks"></div>
+<div id="bar">
+  <button id="bBack" aria-label="前へ">◀ 前</button>
+  <button id="bPlay" aria-label="再生・一時停止">再生</button>
+  <button id="bTop" aria-label="最初から">⟲ 最初</button>
+  <button id="bNext" aria-label="次へ">次 ▶</button>
+  <button id="bZoom" aria-label="図を大きく">図を拡大</button>
+</div>
+<div id="zoom"><img id="zimg" alt="図表"><p>タップで閉じる</p></div>
+
+<a-scene embedded vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false" loading-screen="enabled: false"
+  renderer="alpha: true; antialias: true; colorManagement: true; physicallyCorrectLights: true" background="transparent: true" color-space="sRGB">
+  <a-assets>
+    <a-asset-item id="mBody" src="assets/ashi_body.glb"></a-asset-item>
+    <a-asset-item id="mHead" src="assets/ashi_head.glb"></a-asset-item>
+    <a-asset-item id="mEyes" src="assets/ashi_eyes.glb"></a-asset-item>
+    <a-asset-item id="mEarL" src="assets/ashi_ear_l.glb"></a-asset-item>
+    <a-asset-item id="mEarR" src="assets/ashi_ear_r.glb"></a-asset-item>
+    <img id="f0" src="assets/fig0.png"><img id="f1" src="assets/fig1.png"><img id="f2" src="assets/fig2.png"><img id="f3" src="assets/fig3.png">
+  </a-assets>
+  <a-entity camera="fov: 60" position="0 0 0"></a-entity>
+  <a-light type="ambient" intensity="1.2"></a-light>
+  <a-light type="directional" position="0.5 1 1" intensity="1.4"></a-light>
+  <!-- 画面の手前に立つ。傾けると少しだけ逆に動き、その場にいるように見せる -->
+  <a-entity id="place" position="0 -0.36 -1.15">
+    <a-entity id="ashi" scale="0.001 0.001 0.001">
+      <a-circle radius="0.08" rotation="-90 0 0" position="0 0.002 0" material="color: #000; opacity: 0.25; transparent: true; shader: flat"></a-circle>
+      <a-entity id="bob">
+        <a-entity gltf-model="#mBody"></a-entity>
+        <a-entity id="head" position="0 0.21 0">
+          <a-entity gltf-model="#mHead"></a-entity>
+          <a-entity id="eyes" position="-0.02 0.07 0.105"><a-entity gltf-model="#mEyes"></a-entity></a-entity>
+          <a-entity id="earL" position="-0.03 0.125 -0.01"><a-entity gltf-model="#mEarL"></a-entity></a-entity>
+          <a-entity id="earR" position="0.034 0.125 -0.01"><a-entity gltf-model="#mEarR"></a-entity></a-entity>
+        </a-entity>
+        <a-entity id="board" position="0 0.15 0.09" rotation="-8 0 0">
+          <a-plane width="0.182" height="0.1395" color="#f5f5f7" position="0 0 -0.002"></a-plane>
+          <a-plane id="fig" width="0.17" height="0.1275" src="#f0" material="shader: flat"></a-plane>
+        </a-entity>
+      </a-entity>
+    </a-entity>
+  </a-entity>
+</a-scene>
+
+<script>
+{
+const $ = id => document.getElementById(id), $o = id => $(id).object3D;
+// ---- どのページから来たか(QRに入れてある) ----
+const P = new URLSearchParams(location.search).get("p") || "q1";
+const MODE = P === "app" ? "app" : "q1";
+const S = { q1: ["q1_intro", "fig1"], app: ["app_intro"] };
+const FIG = { q1_intro: 0, app_intro: 0, fig1: 1, fig2: 2, fig3: 3 };
+let script = {}, list = S[MODE].slice(), idx = 0, playing = false, started = false;
+const au = new Audio(); au.preload = "auto"; au.src = "audio/" + list[0] + ".mp3";
+const fig = $("fig");
+fetch("audio/script.json").then(r => r.json()).then(j => { script = j; });
+if (MODE === "app") document.body.classList.add("app");
+
+// ---- カメラ:開けたら背景に映す。開けなくても紺の背景のまま続ける ----
+(async () => {
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } });
+    $("cam").srcObject = s; await $("cam").play().catch(() => {});
+  } catch (e) { /* カメラなしでも説明はできる */ }
+})();
+
+// ---- 再生まわり ----
+function setFig(key) { const to = "#f" + (FIG[key] ?? 0); if (fig.getAttribute("src") !== to) { flipTo = to; flipT = performance.now() / 1000; } }
+function load(i, autoplay) {
+  idx = Math.max(0, Math.min(i, list.length - 1));
+  const key = list[idx]; setFig(key);
+  au.src = "audio/" + key + ".mp3"; au.currentTime = 0;
+  $("subt").textContent = (script[key] && script[key].text[0]) || "";
+  if (autoplay) play(); else { playing = false; ui(); }
+}
+function play() { au.play().then(() => { playing = true; ui(); }).catch(() => { playing = false; ui(); }); }
+function pause() { au.pause(); playing = false; ui(); }
+function ui() {
+  $("bPlay").textContent = playing ? "一時停止" : "再生"; $("bPlay").setAttribute("aria-pressed", playing);
+  $("bBack").disabled = idx <= 0; $("bNext").disabled = idx >= list.length - 1;
+  [...$("picks").children].forEach((b, k) => b.setAttribute("aria-pressed", list[idx] === "fig" + (k + 1)));
+}
+au.addEventListener("timeupdate", () => {
+  const s = script[list[idx]]; if (!s) return;
+  const lens = s.text.map(t => t.length), tot = lens.reduce((a, b) => a + b, 0);
+  let acc = 0; const at = au.currentTime / (au.duration || s.sec);
+  for (let k = 0; k < lens.length; k++) { acc += lens[k] / tot; if (at <= acc) { $("subt").textContent = s.text[k]; break; } }
+});
+au.addEventListener("ended", () => { if (idx < list.length - 1) load(idx + 1, true); else { playing = false; ui(); } });
+
+// ---- 最初の1タップ:音を有効にして話し始める(iPhoneは操作がないと音が出せない) ----
+let ctx = null, ana = null, buf = null, level = 0;
+function initAudioGraph() {
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = ctx.createMediaElementSource(au); ana = ctx.createAnalyser(); ana.fftSize = 512;
+    src.connect(ana); ana.connect(ctx.destination); buf = new Uint8Array(ana.fftSize);
+  } catch (e) { ana = null; }
+}
+function begin() {
+  if (started) return; started = true;
+  $("tap").style.display = "none"; $("sub").style.display = "block";
+  if (MODE === "app") $("picks").style.display = "flex";
+  initAudioGraph(); if (ctx && ctx.resume) ctx.resume();
+  askTilt();
+  load(0, true);
+}
+document.addEventListener("pointerdown", e => { if (!started && !e.target.closest("#bar,#picks,#zoom")) begin(); }, { capture: true });
+
+$("bPlay").addEventListener("click", () => { if (!started) return begin(); playing ? pause() : play(); });
+$("bTop").addEventListener("click", () => { if (!started) return begin(); load(0, true); });
+$("bBack").addEventListener("click", () => load(idx - 1, true));
+$("bNext").addEventListener("click", () => load(idx + 1, true));
+$("bZoom").addEventListener("click", () => { $("zimg").src = "assets/fig" + (FIG[list[idx]] ?? 0) + ".png"; $("zoom").style.display = "flex"; });
+$("zoom").addEventListener("click", () => { $("zoom").style.display = "none"; });
+
+// 付録:図表を選ぶと、アシがその図表を説明する
+[1, 2, 3].forEach(n => {
+  const b = document.createElement("button");
+  b.innerHTML = '<img alt="" src="assets/fig' + n + '.png">図表' + n;
+  b.addEventListener("click", () => { if (!started) begin(); list = ["app_intro", "fig" + n]; load(1, true); });
+  $("picks").appendChild(b);
+});
+
+// ---- 指でなぞると、アシの向きを変えられる ----
+let yaw = 0, yawV = 0, dragX = null;
+addEventListener("pointerdown", e => { if (!e.target.closest("#bar,#picks,#zoom,#tap")) dragX = e.clientX; });
+addEventListener("pointermove", e => { if (dragX !== null) { yawV = (e.clientX - dragX) * 0.012; yaw += yawV; dragX = e.clientX; } });
+addEventListener("pointerup", () => { dragX = null; });
+
+// ---- 傾き:スマホを動かすと、アシが少し逆に動いて「そこにいる」ように見える ----
+let base = null, tx = 0, ty = 0, ox = 0, oy = 0;
+function onTilt(e) {
+  if (e.beta == null) return;
+  if (!base) base = { b: e.beta, g: e.gamma };
+  tx = Math.max(-0.12, Math.min(0.12, -(e.gamma - base.g) * 0.006));
+  ty = Math.max(-0.10, Math.min(0.10, (e.beta - base.b) * 0.005));
+}
+function askTilt() {
+  const D = window.DeviceOrientationEvent;
+  if (D && typeof D.requestPermission === "function") D.requestPermission().then(r => { if (r === "granted") addEventListener("deviceorientation", onTilt); }).catch(() => {});
+  else addEventListener("deviceorientation", onTilt);
+}
+
+// ---- 動き:飛び出す登場・浮遊・うなずき・まばたき・耳・声に合わせて目が光る・図表めくり ----
+let popT = -1, flipT = -1, flipTo = null, eyeMats = [];
+$("eyes").addEventListener("model-loaded", e => {
+  e.target.getObject3D("mesh").traverse(o => { if (o.material) { o.material = o.material.clone(); eyeMats.push(o.material); } });
+});
+document.querySelector("a-scene").addEventListener("loaded", () => { popT = performance.now() / 1000; });
+const ease = x => 1 - Math.pow(1 - x, 3) * Math.cos(x * Math.PI * 2.2) * (1 - x);
+const SC = 1.5;
+(function loop(now) {
+  const t = now / 1000;
+  if (ana && playing) { ana.getByteTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v - 128)); level += ((m / 128) - level) * 0.35; }
+  else level *= 0.9;
+  // 登場:下から飛び上がって、弾んで止まる
+  let sc = popT < 0 ? 0.001 : SC, rise = 0;
+  if (popT >= 0) { const k = Math.min(1, (t - popT) / 0.9); sc = SC * Math.max(0.001, ease(k)); rise = -0.5 * Math.pow(1 - k, 2); }
+  $o("ashi").scale.set(sc, sc, sc);
+  ox += (tx - ox) * 0.08; oy += (ty - oy) * 0.08;           // 傾きはゆっくり追う(ブレない)
+  const pl = $o("place"); pl.position.x = ox; pl.position.y = -0.36 + oy + rise;
+  if (dragX === null) { yawV *= 0.92; yaw += yawV; yaw *= 0.985; }  // 指を離すと正面へゆっくり戻る
+  $o("ashi").rotation.y = yaw;
+  $o("bob").position.y = 0.012 * Math.sin(t * 2.2);
+  $o("bob").rotation.y = 0.12 * Math.sin(t * 0.7);
+  $o("head").rotation.x = (playing ? 0.05 * Math.sin(t * 9) + 0.25 * level : 0.03 * Math.sin(t * 1.5));
+  $o("eyes").scale.y = (t % 3.8) > 3.65 ? 0.15 : 1;
+  $o("earL").rotation.z = 0.2 * Math.sin(t * 3); $o("earR").rotation.z = -0.2 * Math.sin(t * 3 + 1.3);
+  for (const m of eyeMats) { if (m.emissive) { const k = 0.25 + 0.9 * level; m.emissive.setRGB(0.35 * k, 0.75 * k, 0.8 * k); m.emissiveIntensity = 1; } }
+  if (flipT >= 0) {
+    const k = (t - flipT) / 0.35;
+    if (k < 0.5) $o("board").scale.x = 1 - 2 * k;
+    else { if (flipTo !== null) { fig.setAttribute("src", flipTo); flipTo = null; } $o("board").scale.x = Math.min(1, 2 * k - 1); }
+    if (k >= 1) { flipT = -1; $o("board").scale.x = 1; }
+  }
+  requestAnimationFrame(loop);
+})(performance.now());
+ui();
+}
+</script>
+</body>
+</html>
