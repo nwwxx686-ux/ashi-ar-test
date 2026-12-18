@@ -27,7 +27,8 @@ body.app #sub{bottom:calc(200px + env(safe-area-inset-bottom))}
 #picks button[aria-pressed=true]{outline:3px solid var(--cyan)}
 #picks img{width:100%;border-radius:6px;display:block;margin-bottom:4px}
 #zoom{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;padding:16px}
-#zoom img{max-width:100%;max-height:80%;border-radius:10px;background:#fff}
+#zoom img{max-width:100%;max-height:80%;border-radius:10px;background:#fff;transform-origin:center;will-change:transform;touch-action:none}
+#zoom .x{position:absolute;top:calc(12px + env(safe-area-inset-top));right:14px;width:48px;height:48px;border:0;border-radius:24px;background:#fff;color:var(--navy);font-size:22px;font-weight:700}
 #zoom p{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));color:#fff;margin:0;font-size:15px}
 #note{position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;z-index:9;color:#fff;font-size:12px;text-align:center;opacity:.8;text-shadow:0 1px 3px #000}
 .a-enter-vr,.a-enter-ar,.a-orientation-modal,.a-loader-title{display:none!important}
@@ -47,7 +48,7 @@ body.app #sub{bottom:calc(200px + env(safe-area-inset-bottom))}
   <button id="bNext" aria-label="次へ">次 ▶</button>
   <button id="bZoom" aria-label="図を大きく">図を拡大</button>
 </div>
-<div id="zoom"><img id="zimg" alt="図表"><p>タップで閉じる</p></div>
+<div id="zoom"><img id="zimg" alt="図表"><button class="x" id="zx" aria-label="閉じる">✕</button><p>2本の指で広げると拡大・ダブルタップで2倍</p></div>
 
 <a-scene embedded vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false" loading-screen="enabled: false"
   renderer="alpha: true; antialias: true; colorManagement: true; physicallyCorrectLights: true" background="transparent: true" color-space="sRGB">
@@ -152,8 +153,40 @@ $("bPlay").addEventListener("click", () => { if (!started) return begin(); playi
 $("bTop").addEventListener("click", () => { if (!started) return begin(); load(0, true); });
 $("bBack").addEventListener("click", () => load(idx - 1, true));
 $("bNext").addEventListener("click", () => load(idx + 1, true));
-$("bZoom").addEventListener("click", () => { $("zimg").src = "assets/fig" + (FIG[list[idx]] ?? 0) + ".png"; $("zoom").style.display = "flex"; });
-$("zoom").addEventListener("click", () => { $("zoom").style.display = "none"; });
+// ---- 図の拡大:ボタン、またはアシが抱えている図をタップ。拡大画面では指で広げる・動かす・ダブルタップ ----
+let zs = 1, zx = 0, zy = 0;
+const zimg = $("zimg");
+function zApply() { zimg.style.transform = `translate(${zx}px,${zy}px) scale(${zs})`; }
+function openZoom() { zimg.src = "assets/fig" + (FIG[list[idx]] ?? 0) + ".png"; zs = 1; zx = zy = 0; zApply(); $("zoom").style.display = "flex"; }
+function closeZoom() { $("zoom").style.display = "none"; }
+$("bZoom").addEventListener("click", openZoom);
+$("zx").addEventListener("click", closeZoom);
+$("zoom").addEventListener("click", e => { if (e.target === $("zoom")) closeZoom(); });
+const pts = new Map(); let pinch0 = null, lastTap = 0;
+zimg.addEventListener("pointerdown", e => {
+  zimg.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = { d: Math.hypot(a.x - b.x, a.y - b.y), s: zs }; }
+  const now = Date.now(); if (pts.size === 1 && now - lastTap < 300) { zs = zs > 1.1 ? 1 : 2; if (zs === 1) zx = zy = 0; zApply(); } lastTap = now;
+});
+zimg.addEventListener("pointermove", e => {
+  if (!pts.has(e.pointerId)) return;
+  const p0 = pts.get(e.pointerId), p1 = { x: e.clientX, y: e.clientY }; pts.set(e.pointerId, p1);
+  if (pts.size === 2 && pinch0) { const [a, b] = [...pts.values()]; zs = Math.max(1, Math.min(5, pinch0.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch0.d)); }
+  else if (pts.size === 1 && zs > 1) { zx += p1.x - p0.x; zy += p1.y - p0.y; }
+  zApply();
+});
+const zEnd = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch0 = null; if (zs <= 1) { zs = 1; zx = zy = 0; zApply(); } };
+zimg.addEventListener("pointerup", zEnd); zimg.addEventListener("pointercancel", zEnd);
+// アシの図をタップしたら拡大(指でなぞった時は向き替えなので除く)
+let downAt = null;
+addEventListener("pointerdown", e => { downAt = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+addEventListener("pointerup", e => {
+  if (!started || !downAt || e.target.closest("#bar,#picks,#zoom,#tap")) return;
+  if (Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 10 || Date.now() - downAt.t > 400) return;
+  const sc = document.querySelector("a-scene"), cam = sc.camera, R = new AFRAME.THREE.Raycaster();
+  R.setFromCamera({ x: e.clientX / innerWidth * 2 - 1, y: -(e.clientY / innerHeight) * 2 + 1 }, cam);
+  if (R.intersectObject($o("board"), true).length) openZoom();
+});
 
 // 付録:図表を選ぶと、アシがその図表を説明する
 [1, 2, 3].forEach(n => {
