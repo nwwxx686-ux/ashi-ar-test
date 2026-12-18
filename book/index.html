@@ -16,7 +16,7 @@ html,body{margin:0;height:100%;overflow:hidden;font-family:"Hiragino Sans","Noto
 #start a{color:var(--cyan)}
 #hint{position:fixed;top:12px;left:12px;right:12px;z-index:10;background:rgba(41,64,107,.85);color:#fff;border-radius:12px;padding:10px 14px;font-size:15px;display:none}
 #sub{position:fixed;left:12px;right:12px;bottom:104px;transition:bottom .2s;z-index:10;text-align:center;display:none}
-#sub span{display:inline-block;background:rgba(0,0,0,.7);color:#fff;font-size:18px;line-height:1.5;border-radius:10px;padding:6px 12px}
+#sub span{display:inline-block;text-wrap:balance;background:rgba(0,0,0,.7);color:#fff;font-size:18px;line-height:1.5;border-radius:10px;padding:6px 12px}
 #bar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:none;gap:8px;justify-content:center;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:rgba(41,64,107,.92)}
 #bar button{min-width:56px;height:56px;border:0;border-radius:14px;background:#fff;color:var(--navy);font-size:15px;font-weight:700}
 #bar button[aria-pressed=true]{background:var(--cyan)}
@@ -67,7 +67,7 @@ body{background:transparent}
   <a-entity id="t1" mindar-image-target="targetIndex: 1"></a-entity>
   <a-entity id="ashi" rotation="90 0 0" scale="0.001 0.001 0.001" position="0.18 -0.05 0" visible="false">
     <!-- 足元の影(ページの上に立っているように見せる) -->
-    <a-circle radius="0.07" rotation="-90 0 0" position="0 0.002 0" material="color: #000; opacity: 0.22; transparent: true; shader: flat"></a-circle>
+    <a-circle id="shadow" radius="0.075" rotation="-90 0 0" position="0 0.002 0" material="color: #000; opacity: 0.25; transparent: true; shader: flat"></a-circle>
     <a-entity id="bob">
       <a-entity gltf-model="#mBody"></a-entity>
       <a-entity id="head" position="0 0.21 0">
@@ -76,7 +76,7 @@ body{background:transparent}
         <a-entity id="earL" position="-0.03 0.125 -0.01"><a-entity gltf-model="#mEarL"></a-entity></a-entity>
         <a-entity id="earR" position="0.034 0.125 -0.01"><a-entity gltf-model="#mEarR"></a-entity></a-entity>
       </a-entity>
-      <a-entity id="board" position="0 0.15 0.09" rotation="-12 0 0">
+      <a-entity id="board" position="0 0.13 0.1" rotation="-12 0 0">
         <a-plane width="0.182" height="0.1395" color="#f5f5f7" position="0 0 -0.002"></a-plane>
         <a-plane id="fig" width="0.17" height="0.1275" src="#f0" material="shader: flat"></a-plane>
       </a-entity>
@@ -118,12 +118,19 @@ function ui() {
   $("bBack").disabled = idx <= 0; $("bNext").disabled = idx >= list.length - 1;
 }
 // 字幕:文字数で時間を割り振って、今の文を出す
-au.addEventListener("timeupdate", () => {
+// 字幕:音声の無音区間から求めた各文の開始時刻(script.json の at)で切り替える。無いときは文字数で按分
+let subK = -1;
+function subSync() {
   const s = script[list[idx]]; if (!s) return;
-  const lens = s.text.map(t => t.length), tot = lens.reduce((a, b) => a + b, 0);
-  let acc = 0, at = au.currentTime / (au.duration || s.sec);
-  for (let k = 0; k < lens.length; k++) { acc += lens[k] / tot; if (at <= acc) { $("subt").textContent = s.text[k]; break; } }
-});
+  let k = 0;
+  if (s.at) { const t = au.currentTime; for (let i = 0; i < s.at.length; i++) if (t >= s.at[i]) k = i; }
+  else { const lens = s.text.map(t => t.length), tot = lens.reduce((a, b) => a + b, 0); let acc = 0; const r = au.currentTime / (au.duration || s.sec);
+    for (k = 0; k < lens.length - 1; k++) { acc += lens[k] / tot; if (r <= acc) break; } }
+  if (k !== subK) { subK = k; $("subt").textContent = s.text[k]; }
+}
+setInterval(subSync, 50);
+au.addEventListener("loadstart", () => { subK = -1; });
+
 // 1つ終わったら次へ自動で進む(本文:あいさつ→図表)
 au.addEventListener("ended", () => { if (idx < list.length - 1) load(idx + 1, true); else { playing = false; ui(); } });
 
@@ -151,6 +158,7 @@ let last = performance.now();
   if (popT >= 0) { const k = Math.min(1, (t - popT) / 0.7); sc = S * Math.max(0.001, ease(k)); if (k >= 1) popT = -1; }
   $o("ashi").scale.set(sc, sc, sc);
   $o("bob").position.y = 0.012 * Math.sin(t * 2.2);
+  { const h = 0.012 * Math.sin(t * 2.2), k = 1 - h * 9; $o("shadow").scale.set(k, k, 1); }
   $o("bob").rotation.y = 0.12 * Math.sin(t * 0.7);
   $o("head").rotation.x = (playing ? 0.05 * Math.sin(t * 9) + 0.25 * level : 0.03 * Math.sin(t * 1.5));
   const blink = (t % 3.8) > 3.65 ? 0.15 : 1; $o("eyes").scale.y = blink;
